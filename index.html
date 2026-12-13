@@ -1,0 +1,662 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="icon-192.png"><title>統合家計簿</title>
+<meta name="claude:search" content="スマホ向けの家計簿アプリ。銀行のCSV明細、カード・QR決済の利用メール、手入力をまとめて一覧と月次集計で見られる。カード引落やチャージは振替として集計から除く。データはこの端末のブラウザ内に保存。家計簿、支出管理、PayPay、楽天ペイ、Suicaの管理。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="theme-color" content="#1d5f8a">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap">
+<style>
+/* Layout: 1カラムのスマホ画面。上に月切替、中央に一覧か集計、下に固定タブ。数字は等幅で揃える。 */
+:root{
+  --bg:#f2f4f6; --surface:#ffffff; --fg:#16212c; --muted:#5b6977; --line:#dce2e8;
+  --accent:#1d5f8a; --accent-fg:#ffffff; --exp:#b23b2c; --inc:#17714f; --tr:#6a7684; --chip:#e6ecf1;
+  --f-head:"Zen Kaku Gothic New","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;
+  --f-body:"Noto Sans JP","Hiragino Kaku Gothic ProN","Yu Gothic",system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#10161c; --surface:#18212a; --fg:#e6ecf1; --muted:#93a1ae; --line:#26323d;
+    --accent:#6bb3e0; --accent-fg:#0b1620; --exp:#ef8d7d; --inc:#6fcf9f; --tr:#93a1ae; --chip:#223040;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#10161c; --surface:#18212a; --fg:#e6ecf1; --muted:#93a1ae; --line:#26323d;
+  --accent:#6bb3e0; --accent-fg:#0b1620; --exp:#ef8d7d; --inc:#6fcf9f; --tr:#93a1ae; --chip:#223040;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{
+  background:var(--bg); color:var(--fg); font-family:var(--f-body); font-size:15px; line-height:1.6;
+  padding-block:0; padding-left:max(16px,env(safe-area-inset-left,0px)); padding-right:max(16px,env(safe-area-inset-right,0px));
+}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
+.wrap{max-width:560px;margin:0 auto;padding-bottom:96px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+h1,h2{font-family:var(--f-head);margin:0}
+h2{font-size:16px;margin-bottom:8px}
+.num{font-variant-numeric:tabular-nums;font-family:var(--f-head);font-weight:700}
+
+header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);padding:12px 0 8px}
+.title{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.title h1{font-size:20px}
+.title small{color:var(--muted);font-size:12px}
+.monthbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+.monthbar .ml{font-family:var(--f-head);font-weight:700;font-size:18px}
+.iconbtn{border:1px solid var(--line);background:var(--surface);border-radius:8px;width:44px;height:40px;font-size:18px}
+
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:12px}
+.sum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;background:var(--surface);border:1px solid var(--line);border-radius:10px;margin-top:8px}
+.sum div{padding:12px 10px;min-width:0}
+.sum div+div{border-left:1px solid var(--line)}
+.sum span{display:block;font-size:12px;color:var(--muted)}
+.sum b{display:block;font-size:17px;overflow-wrap:anywhere}
+.sum .e{color:var(--exp)} .sum .i{color:var(--inc)}
+.subnote{font-size:12px;color:var(--muted);margin:6px 2px 0}
+
+.chips{display:flex;gap:6px;overflow-x:auto;padding:12px 0 2px;min-width:0}
+.chip{flex:none;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 12px;font-size:13px;min-height:32px}
+.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+
+.day{display:flex;justify-content:space-between;margin:18px 2px 6px;font-size:13px;color:var(--muted)}
+.rows{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;text-align:left;background:none;border:0;padding:10px 12px;min-height:56px}
+.row+.row{border-top:1px solid var(--line)}
+.cat{font-size:11px;background:var(--chip);border-radius:6px;padding:2px 7px;white-space:nowrap}
+.rmain{min-width:0}
+.rmain b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rmain small{color:var(--muted);font-size:12px}
+.amt{font-size:16px;white-space:nowrap}
+.amt.exp{color:var(--exp)} .amt.inc{color:var(--inc)} .amt.tr{color:var(--tr)}
+.empty{padding:28px 8px;text-align:center;color:var(--muted)}
+.notice{background:var(--chip);border-radius:8px;padding:8px 12px;font-size:13px;margin-top:8px}
+.link{background:none;border:0;color:var(--accent);text-decoration:underline;padding:4px;min-height:32px}
+
+.bar{display:grid;grid-template-columns:5.5em minmax(0,1fr) auto;gap:8px;align-items:center;margin:8px 0;font-size:14px}
+.track{height:10px;background:var(--chip);border-radius:5px;overflow:hidden}
+.track i{display:block;height:100%;background:var(--accent);border-radius:5px}
+.bv{font-size:14px;text-align:right}
+.trend{display:flex;gap:8px;align-items:flex-end;height:140px;margin-top:8px}
+.tcol{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:4px}
+.tbars{display:flex;gap:3px;align-items:flex-end;height:112px;width:100%;justify-content:center}
+.tbars i{display:block;width:40%;max-width:16px;min-height:2px;border-radius:3px 3px 0 0}
+.tbars .te{background:var(--exp)} .tbars .ti{background:var(--inc)}
+.tcol small{font-size:11px;color:var(--muted)}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:8px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
+
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
+input[type=text],input[type=date],input[type=file],select,textarea{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:9px 10px;min-height:44px}
+textarea{min-height:96px;resize:vertical}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:9px 14px;min-height:44px}
+.btn.pri{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);font-weight:700}
+.btn.dng{color:var(--exp);border-color:var(--exp)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.hint{font-size:13px;color:var(--muted);margin:4px 0}
+.tablewrap{overflow-x:auto;margin-top:10px;border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:6px 8px;text-align:left;white-space:nowrap;border-bottom:1px solid var(--line)}
+td.r{text-align:right}
+
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--surface);border-top:1px solid var(--line);display:flex;justify-content:center;
+  padding:0 max(8px,env(safe-area-inset-left,0px)) env(safe-area-inset-bottom,0px) max(8px,env(safe-area-inset-right,0px))}
+.tabs-in{display:flex;width:100%;max-width:560px}
+.tab{flex:1;background:none;border:0;border-top:3px solid transparent;padding:10px 4px;min-height:52px;font-size:13px;color:var(--muted)}
+.tab[aria-current="page"]{color:var(--accent);border-top-color:var(--accent);font-weight:700}
+.fab{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(68px + env(safe-area-inset-bottom,0px));z-index:6;width:56px;height:56px;border-radius:50%;
+  border:0;background:var(--accent);color:var(--accent-fg);font-size:28px;line-height:1;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+
+.sheet-bg{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--surface);width:100%;max-width:560px;max-height:92%;overflow-y:auto;border-radius:14px 14px 0 0;
+  padding:16px max(16px,env(safe-area-inset-left,0px)) calc(16px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-right,0px))}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--bg);padding:10px 4px;min-height:44px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-fg);font-weight:700}
+.err{color:var(--exp);font-size:13px;min-height:1.2em;margin-top:8px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:30;background:var(--fg);color:var(--bg);
+  padding:10px 16px;border-radius:8px;font-size:14px;max-width:90%;text-align:center}
+@media (prefers-reduced-motion:no-preference){.sheet{animation:up .18s ease-out}@keyframes up{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}}
+</style>
+
+</head><body>
+<div class="wrap">
+  <header class="top">
+    <div class="title"><h1>統合家計簿</h1><small id="storeinfo">この端末内に保存</small></div>
+    <div class="monthbar" id="monthbar">
+      <button class="iconbtn" data-act="prev" aria-label="前の月">‹</button>
+      <span class="ml" id="mlabel"></span>
+      <button class="iconbtn" data-act="next" aria-label="次の月">›</button>
+    </div>
+  </header>
+  <main id="main"></main>
+</div>
+
+<button class="fab" id="fab" data-act="add" aria-label="支出や収入を追加">+</button>
+
+<nav class="tabs"><div class="tabs-in">
+  <button class="tab" data-view="list">明細</button>
+  <button class="tab" data-view="stats">集計</button>
+  <button class="tab" data-view="imp">取込</button>
+  <button class="tab" data-view="set">設定</button>
+</div></nav>
+
+<div class="sheet-bg" id="sheetbg" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheettitle">
+    <h2 id="sheettitle">記録を追加</h2>
+    <div class="seg" id="f-seg">
+      <button type="button" data-type="expense">支出</button>
+      <button type="button" data-type="income">収入</button>
+      <button type="button" data-type="transfer">振替</button>
+    </div>
+    <p class="hint" id="f-hint"></p>
+    <label for="f-amount">金額(円)</label>
+    <input type="text" id="f-amount" inputmode="numeric" autocomplete="off" placeholder="1200">
+    <label for="f-date">日付</label>
+    <input type="date" id="f-date">
+    <label for="f-account">口座・決済手段</label>
+    <select id="f-account"></select>
+    <div id="f-catrow"><label for="f-cat">カテゴリ</label><select id="f-cat"></select></div>
+    <label for="f-memo">メモ</label>
+    <input type="text" id="f-memo" autocomplete="off" placeholder="店名など">
+    <div class="err" id="f-err" role="alert"></div>
+    <div class="btns">
+      <button class="btn pri" data-act="save">保存</button>
+      <button class="btn" data-act="cancel">キャンセル</button>
+      <button class="btn dng" data-act="del" id="f-del" hidden>削除</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="gmail.js"></script>
+<script>
+(function(){
+'use strict';
+var ACCOUNTS=['七十七銀行','みずほ銀行','楽天カード','PayPayカード','PayPay','楽天ペイ','d払い','Suica','現金'];
+var EXP_CATS=['食費','日用品','交通費','通信費','光熱費','住居','医療','趣味・娯楽','衣服','交際費','教育','税・保険','その他支出','未分類'];
+var INC_CATS=['給与','賞与','その他収入','未分類'];
+var TYPE_LABEL={expense:'支出',income:'収入',transfer:'振替'};
+var KEY='kakeibo.v1';
+var store={tx:[],seeded:false};
+var seq=0;
+var view='list', filterAcct='all', editing=null, sheetType='expense';
+var imp=null, impAcct='七十七銀行', confirmAll=false, toastTimer=null, saveWarned=false;
+var $=function(s){return document.querySelector(s);};
+var pad=function(n){return String(n).padStart(2,'0');};
+var uid=function(){return Date.now()*1000+(seq++%1000);};
+var esc=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});};
+var yen=function(n){return '¥'+Math.abs(n).toLocaleString('ja-JP');};
+var norm=function(s){return String(s==null?'':s).normalize('NFKC');};
+var isoOf=function(d){return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());};
+var ym=isoOf(new Date()).slice(0,7);
+
+function load(){
+  try{var s=localStorage.getItem(KEY);if(s){var o=JSON.parse(s);if(o&&Array.isArray(o.tx)){store=o;return true;}}}catch(e){}
+  return false;
+}
+function save(){
+  try{localStorage.setItem(KEY,JSON.stringify(store));}
+  catch(e){if(!saveWarned){saveWarned=true;toast('この環境では保存できません。設定からバックアップをコピーしてください');}}
+}
+function toast(msg){
+  var t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){t.hidden=true;},3200);
+}
+function sampleData(){
+  var d=new Date(),y=d.getFullYear(),m=d.getMonth()+1;
+  var mk=function(day,type,amount,account,category,memo){return {id:uid(),date:y+'-'+pad(m)+'-'+pad(day),type:type,amount:amount,account:account,category:category,memo:memo,sample:true};};
+  return [
+    mk(1,'income',280000,'七十七銀行','給与','給与'),
+    mk(1,'expense',78000,'みずほ銀行','住居','家賃'),
+    mk(2,'expense',1280,'PayPay','食費','コンビニ'),
+    mk(3,'expense',4380,'楽天カード','日用品','ドラッグストア'),
+    mk(3,'transfer',5000,'七十七銀行','振替','PayPayへチャージ'),
+    mk(4,'expense',640,'Suica','交通費','電車'),
+    mk(5,'expense',2950,'PayPayカード','食費','スーパー'),
+    mk(6,'expense',8800,'楽天カード','通信費','携帯料金'),
+    mk(7,'expense',1760,'楽天ペイ','食費','ランチ'),
+    mk(8,'expense',12400,'楽天カード','光熱費','電気料金'),
+    mk(9,'transfer',3000,'みずほ銀行','振替','Suicaチャージ'),
+    mk(10,'expense',1980,'PayPay','趣味・娯楽','書籍'),
+    mk(11,'expense',3260,'現金','交際費','飲み会')
+  ];
+}
+
+/* ---------- 集計 ---------- */
+function totals(list){var inc=0,exp=0,tr=0;list.forEach(function(t){if(t.type==='income')inc+=t.amount;else if(t.type==='expense')exp+=t.amount;else tr+=t.amount;});return {inc:inc,exp:exp,tr:tr};}
+function shiftMonth(s,n){var p=s.split('-'),d=new Date(+p[0],+p[1]-1+n,1);return d.getFullYear()+'-'+pad(d.getMonth()+1);}
+function monthLabel(s){var p=s.split('-');return p[0]+'年'+(+p[1])+'月';}
+function wd(date){var p=date.split('-');return '日月火水木金土'[new Date(+p[0],+p[1]-1,+p[2]).getDay()];}
+
+/* ---------- 画面 ---------- */
+function vList(){
+  var all=store.tx.filter(function(t){return t.date.slice(0,7)===ym;});
+  var tt=totals(all);
+  var accts=ACCOUNTS.filter(function(a){return store.tx.some(function(t){return t.account===a;});});
+  var list=all.filter(function(t){return filterAcct==='all'||t.account===filterAcct;})
+    .sort(function(a,b){return b.date.localeCompare(a.date)||b.id-a.id;});
+  var h='';
+  if(store.tx.some(function(t){return t.sample;}))
+    h+='<div class="notice">表示中のデータにサンプルを含みます。<button class="link" data-act="clear-sample">サンプルを消す</button></div>';
+  h+='<div class="sum"><div><span>収入</span><b class="num i">'+yen(tt.inc)+'</b></div><div><span>支出</span><b class="num e">'+yen(tt.exp)+'</b></div><div><span>収支</span><b class="num">'+(tt.inc-tt.exp<0?'-':'')+yen(tt.inc-tt.exp)+'</b></div></div>';
+  if(tt.tr>0)h+='<p class="subnote">振替 '+yen(tt.tr)+' は収入と支出に含めていません(カード引落やチャージの二重計上を防ぐため)。</p>';
+  h+='<div class="chips" role="group" aria-label="口座で絞り込み"><button class="chip" data-act="filter" data-v="all" aria-pressed="'+(filterAcct==='all')+'">すべて</button>';
+  accts.forEach(function(a){h+='<button class="chip" data-act="filter" data-v="'+esc(a)+'" aria-pressed="'+(filterAcct===a)+'">'+esc(a)+'</button>';});
+  h+='</div>';
+  if(!list.length){
+    h+='<div class="empty">この月の記録はありません。右下の「+」から追加するか、「取込」で銀行のCSVを読み込みます。</div>';
+    return h;
+  }
+  var groups=[],cur=null;
+  list.forEach(function(t){if(!cur||cur.date!==t.date){cur={date:t.date,items:[]};groups.push(cur);}cur.items.push(t);});
+  groups.forEach(function(g){
+    var p=g.date.split('-');
+    h+='<div class="day"><span>'+(+p[1])+'月'+(+p[2])+'日('+wd(g.date)+')</span></div><div class="rows">';
+    g.items.forEach(function(t){
+      var sign=t.type==='expense'?'-':(t.type==='income'?'+':'');
+      var cls=t.type==='expense'?'exp':(t.type==='income'?'inc':'tr');
+      h+='<button class="row" data-act="edit" data-id="'+t.id+'"><span class="cat">'+esc(t.category)+'</span><span class="rmain"><b>'+esc(t.memo||t.category)+'</b><small>'+esc(t.account)+(t.sample?' ・サンプル':'')+(t.provisional?' ・速報(店名は後日)':'')+'</small></span><span class="amt num '+cls+'">'+sign+yen(t.amount)+'</span></button>';
+    });
+    h+='</div>';
+  });
+  return h;
+}
+
+function bars(map,max){
+  var keys=Object.keys(map).sort(function(a,b){return map[b]-map[a];});
+  if(!keys.length)return '<p class="hint">この月の支出はありません。</p>';
+  return keys.map(function(k){
+    return '<div class="bar"><span>'+esc(k)+'</span><div class="track"><i style="width:'+Math.max(2,Math.round(map[k]/max*100))+'%"></i></div><span class="bv num">'+yen(map[k])+'</span></div>';
+  }).join('');
+}
+function vStats(){
+  var all=store.tx.filter(function(t){return t.date.slice(0,7)===ym;});
+  var byCat={},byAcct={},max=1;
+  all.forEach(function(t){if(t.type!=='expense')return;byCat[t.category]=(byCat[t.category]||0)+t.amount;byAcct[t.account]=(byAcct[t.account]||0)+t.amount;});
+  Object.keys(byCat).forEach(function(k){max=Math.max(max,byCat[k]);});
+  var max2=1;Object.keys(byAcct).forEach(function(k){max2=Math.max(max2,byAcct[k]);});
+  var months=[];for(var i=5;i>=0;i--)months.push(shiftMonth(ym,-i));
+  var data=months.map(function(m){return totals(store.tx.filter(function(t){return t.date.slice(0,7)===m;}));});
+  var tmax=1;data.forEach(function(d){tmax=Math.max(tmax,d.inc,d.exp);});
+  var h='<section class="card"><h2>カテゴリ別の支出</h2>'+bars(byCat,max)+'</section>';
+  h+='<section class="card"><h2>口座・決済手段別の支出</h2>'+bars(byAcct,max2)+'</section>';
+  h+='<section class="card"><h2>直近6か月</h2><div class="trend">';
+  months.forEach(function(m,i){
+    h+='<div class="tcol"><div class="tbars"><i class="ti" style="height:'+Math.round(data[i].inc/tmax*100)+'%"></i><i class="te" style="height:'+Math.round(data[i].exp/tmax*100)+'%"></i></div><small>'+(+m.split('-')[1])+'月</small></div>';
+  });
+  h+='</div><div class="legend"><span><i style="background:var(--inc)"></i>収入</span><span><i style="background:var(--exp)"></i>支出</span></div></section>';
+  return h;
+}
+function acctOptions(sel){return ACCOUNTS.map(function(a){return '<option'+(a===sel?' selected':'')+'>'+esc(a)+'</option>';}).join('');}
+function vImport(){
+  var h='<section class="card"><h2>銀行のCSVを取り込む</h2>'+
+    '<p class="hint">七十七銀行、みずほ銀行のオンラインバンキングでダウンロードした入出金明細(CSV)を選びます。文字コードは自動判定します。同じ明細を二度読み込んでも重複しません。</p>'+
+    '<label for="imp-acct">口座</label><select id="imp-acct">'+acctOptions(impAcct)+'</select>'+
+    '<label for="imp-file">CSVファイル</label><input type="file" id="imp-file" accept=".csv,.txt,text/csv">'+
+    '<div id="imp-map"></div></section>';
+  h+='<section class="card"><h2>利用メールの本文から追加</h2>'+
+    '<p class="hint">楽天カード・PayPayカードの利用速報、楽天ペイのお支払い完了メール、d払いの支払い完了SMSの本文を貼ると、そのまま記録に追加します(支払い手段は自動で判別)。楽天カードの確定版メールも貼れます。楽天ペイや速報と重複する分は1件にまとめ、確定版の店名に置き換えます。それ以外のメールは、読み取れた範囲を入力欄に入れます。</p>'+
+    '<label for="mail-acct">支払い手段</label><select id="mail-acct">'+acctOptions('PayPay')+'</select>'+
+    '<label for="mail-text">メール本文</label><textarea id="mail-text" placeholder="利用速報メールの本文を貼り付け"></textarea>'+
+    '<div class="btns"><button class="btn pri" data-act="parse-mail">読み取って入力欄に入れる</button></div></section>';
+  h+=(window.KAKEIBO_GMAIL?window.KAKEIBO_GMAIL.card():'<section class="card"><h2>Gmailから取り込む</h2><p class="hint">この公開ページでは使えません。自分で公開したPWA版(zip)では、PayPayカード、楽天カード(速報・確定版)、楽天ペイの通知メールをGmailから自動で探して取り込めます。</p></section>');
+  return h;
+}
+function vSettings(){
+  var h='<section class="card"><h2>バックアップ</h2>'+
+    '<p class="hint">データはこの端末のブラウザ内にだけ保存されます。ブラウザのデータ消去や機種変更で消えるため、定期的にバックアップしてください。</p>'+
+    '<div class="btns"><button class="btn pri" data-act="bk-file">ファイルに保存</button><button class="btn" data-act="bk-copy">コピー</button></div>'+
+    '<textarea id="bk-text" hidden readonly aria-label="バックアップの内容"></textarea></section>';
+  h+='<section class="card"><h2>復元</h2><p class="hint">保存したファイルを選ぶか、コピーした内容を貼り付けます。今ある記録に追加され、同じ記録は重複しません。</p>'+
+    '<label for="rs-file">バックアップファイル</label><input type="file" id="rs-file" accept=".json,application/json">'+
+    '<label for="rs-text">または貼り付け</label><textarea id="rs-text"></textarea>'+
+    '<div class="btns"><button class="btn" data-act="restore">貼り付けた内容を復元</button></div></section>';
+  h+='<section class="card"><h2>データの削除</h2><div class="btns">'+
+    (confirmAll?'<button class="btn dng" data-act="wipe-yes">本当にすべて削除する</button><button class="btn" data-act="wipe-no">やめる</button>'
+               :'<button class="btn dng" data-act="wipe">すべての記録を削除</button>')+'</div></section>';
+  h+='<section class="card"><h2>ホーム画面に追加</h2><p class="hint">ブラウザのメニューから「ホーム画面に追加」を選ぶと、アプリのように起動できます。</p></section>';
+  return h;
+}
+
+function render(){
+  document.querySelectorAll('.tab').forEach(function(b){b.setAttribute('aria-current',b.dataset.view===view?'page':'false');});
+  $('#monthbar').hidden=!(view==='list'||view==='stats');
+  $('#mlabel').textContent=monthLabel(ym);
+  $('#fab').hidden=view!=='list';
+  $('#main').innerHTML=({list:vList,stats:vStats,imp:vImport,set:vSettings})[view]();
+  if(view==='imp')renderMap();
+}
+
+/* ---------- 入力シート ---------- */
+function setType(t){
+  sheetType=t;
+  document.querySelectorAll('#f-seg button').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.type===t);});
+  var cats=t==='income'?INC_CATS:EXP_CATS,cur=$('#f-cat').value;
+  $('#f-cat').innerHTML=cats.map(function(c){return '<option'+(c===cur?' selected':'')+'>'+c+'</option>';}).join('');
+  $('#f-catrow').hidden=t==='transfer';
+  $('#f-hint').textContent=t==='transfer'?'カード代金の引落、電子マネーへのチャージなど、お金の置き場所が変わるだけのもの。収入・支出の集計には入りません。':'';
+}
+function openSheet(id,preset){
+  editing=id||null;
+  var t=id?store.tx.filter(function(x){return x.id===id;})[0]:null;
+  var v=t||preset||{type:'expense',amount:'',date:isoOf(new Date()),account:'現金',category:'未分類',memo:''};
+  $('#sheettitle').textContent=t?'記録を編集':'記録を追加';
+  $('#f-account').innerHTML=acctOptions(v.account);
+  $('#f-cat').innerHTML='';
+  setType(v.type);
+  $('#f-cat').value=v.category;
+  $('#f-amount').value=v.amount;$('#f-date').value=v.date;$('#f-memo').value=v.memo||'';
+  $('#f-err').textContent='';$('#f-del').hidden=!t;$('#f-del').textContent='削除';$('#f-del').dataset.sure='';
+  $('#sheetbg').hidden=false;
+  $('#f-amount').focus();
+}
+function closeSheet(){$('#sheetbg').hidden=true;editing=null;}
+function saveSheet(){
+  var amt=parseInt(norm($('#f-amount').value).replace(/[,¥円\s]/g,''),10);
+  var date=$('#f-date').value;
+  if(!(amt>0)){$('#f-err').textContent='金額を1円以上の数字で入力してください。';return;}
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){$('#f-err').textContent='日付を選んでください。';return;}
+  var rec={type:sheetType,amount:amt,date:date,account:$('#f-account').value,category:sheetType==='transfer'?'振替':$('#f-cat').value,memo:$('#f-memo').value.trim()};
+  if(editing){
+    store.tx.forEach(function(t){if(t.id===editing){Object.assign(t,rec);delete t.sample;delete t.provisional;}});
+  }else{rec.id=uid();store.tx.push(rec);}
+  store.seeded=true;save();
+  ym=date.slice(0,7);closeSheet();render();toast('保存しました');
+}
+function deleteSheet(){
+  var b=$('#f-del');
+  if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='本当に削除';return;}
+  store.tx=store.tx.filter(function(t){return t.id!==editing;});save();closeSheet();render();toast('削除しました');
+}
+
+/* ---------- CSV取り込み ---------- */
+function parseCSV(text){
+  var rows=[],row=[],cur='',q=false;
+  for(var i=0;i<text.length;i++){
+    var c=text[i];
+    if(q){if(c==='"'){if(text[i+1]==='"'){cur+='"';i++;}else q=false;}else cur+=c;}
+    else if(c==='"')q=true;
+    else if(c===','){row.push(cur);cur='';}
+    else if(c==='\n'){row.push(cur);rows.push(row);row=[];cur='';}
+    else if(c==='\r'){}
+    else cur+=c;
+  }
+  if(cur!==''||row.length){row.push(cur);rows.push(row);}
+  return rows.filter(function(r){return r.some(function(x){return x.trim()!=='';});});
+}
+function parseDate(s){
+  s=norm(s).trim();var m,y;
+  if((m=s.match(/^(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/)))y=+m[1];
+  else if((m=s.match(/^(\d{4})(\d{2})(\d{2})$/)))y=+m[1];
+  else if((m=s.match(/^(令和|R|平成|H)\s*(\d{1,2})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/))){y=(/令和|R/.test(m[1])?2018:1988)+ +m[2];m=[m[0],y,m[3],m[4]];}
+  else return null;
+  var mo=+m[2],d=+m[3];
+  if(mo<1||mo>12||d<1||d>31)return null;
+  return y+'-'+pad(mo)+'-'+pad(d);
+}
+function parseAmt(s){var n=parseInt(norm(s).replace(/[,¥\\円\s]/g,''),10);return n>0?n:0;}
+var RULES=[
+  [/テスウリ[ヨョ]ウ|手数料/,'その他支出'],
+  [/セブン|ファミリーマート|ファミマ|ローソン|スーパー|イオン|マルエツ|ヤオコー|カスミ|ベイシア|マクドナルド|吉野家|すき家|スターバックス|ドトール|食堂|レストラン|ラーメン|コメダ/i,'食費'],
+  [/ドラッグ|ツルハ|ウエルシア|ダイソー|ホームセンター|カインズ|ニトリ/,'日用品'],
+  [/JR|SUICA|バス|タクシー|ETC|ガソリン|ENEOS|出光|駐車/i,'交通費'],
+  [/ドコモ|DOCOMO|KDDI|ソフトバンク|SOFTBANK|楽天モバイル|NTT|プロバイダ/i,'通信費'],
+  [/電力|ガス料金|水道/,'光熱費'],
+  [/家賃|管理費/,'住居'],
+  [/病院|クリニック|薬局|歯科|医院/,'医療'],
+  [/アマゾン|AMAZON|NETFLIX|SPOTIFY|映画|書店|ゲーム|APPLE|GOOGLE/i,'趣味・娯楽'],
+  [/保険|税|年金/,'税・保険']
+];
+function guessCat(desc,type){
+  var d=norm(desc);
+  if(type==='income')return /給与|給料|賞与|ボーナス/.test(d)?(/賞与|ボーナス/.test(d)?'賞与':'給与'):'未分類';
+  for(var i=0;i<RULES.length;i++)if(RULES[i][0].test(d))return RULES[i][1];
+  return '未分類';
+}
+function fixDesc(s){return norm(s).replace(/([ァ-ヶ])-/g,'$1ー').replace(/\s+/g,' ').trim();}
+function findCol(headers,re){for(var i=0;i<headers.length;i++)if(re.test(headers[i]))return i;return -1;}
+function buildImport(){
+  var m=imp.map,counts={},out=[],skipped=0;
+  imp.data.forEach(function(r){
+    var date=m.date>=0?parseDate(r[m.date]||''):null;
+    if(!date){skipped++;return;}
+    var desc=m.desc>=0?fixDesc(r[m.desc]||''):'';
+    var o=m.out>=0?parseAmt(r[m.out]||''):0,n=m.inn>=0?parseAmt(r[m.inn]||''):0;
+    [['expense',o],['income',n]].forEach(function(p){
+      if(!(p[1]>0))return;
+      var type=p[0];
+      if(type==='expense'&&/カード|ペイペイ|PAYPAY|スイカ|SUICA|チャージ|ジドウキ|ATM|ゲンキン|引出/i.test(desc))type='transfer';
+      if(type==='income'&&/ジドウキ|ATM|ゲンキン|預入/i.test(desc))type='transfer';
+      var base=[impAcct,date,type,p[1],desc].join('|');
+      counts[base]=(counts[base]||0)+1;
+      out.push({date:date,amount:p[1],type:type,account:impAcct,category:type==='transfer'?'振替':guessCat(desc,type),memo:desc,key:base+'|'+counts[base]});
+    });
+  });
+  return {out:out,skipped:skipped};
+}
+function renderMap(){
+  var box=$('#imp-map');if(!box||!imp)return;
+  var opt=function(sel,none){return (none?'<option value="-1"'+(sel===-1?' selected':'')+'>なし</option>':'')+imp.headers.map(function(h,i){return '<option value="'+i+'"'+(i===sel?' selected':'')+'>'+esc(h)+'</option>';}).join('');};
+  var b=buildImport();
+  var exist={};store.tx.forEach(function(t){if(t.key)exist[t.key]=1;});
+  var fresh=b.out.filter(function(t){return !exist[t.key];}).length;
+  var h='<p class="hint" style="margin-top:14px">どの列が何にあたるかを確認してください。</p>';
+  [['date','日付',false],['desc','摘要(利用内容)',true],['out','出金(支払)',true],['inn','入金(預入)',true]].forEach(function(f){
+    h+='<label for="map-'+f[0]+'">'+f[1]+'の列</label><select id="map-'+f[0]+'" data-map="'+f[0]+'">'+opt(imp.map[f[0]],f[2])+'</select>';
+  });
+  h+='<div class="tablewrap"><table><thead><tr><th>日付</th><th>内容</th><th>区分</th><th class="r">金額</th></tr></thead><tbody>';
+  b.out.slice(0,5).forEach(function(t){h+='<tr><td>'+esc(t.date)+'</td><td>'+esc(t.memo)+'</td><td>'+TYPE_LABEL[t.type]+'</td><td class="r num">'+yen(t.amount)+'</td></tr>';});
+  if(!b.out.length)h+='<tr><td colspan="4">読み取れる行がありません。列の指定を見直してください。</td></tr>';
+  h+='</tbody></table></div><p class="hint">読み取り '+b.out.length+'件、そのうち新規 '+fresh+'件'+(b.skipped?'、日付を読めず除外 '+b.skipped+'行':'')+'。「カード」「チャージ」を含む出金は振替として取り込みます。取込後に1件ずつ直せます。</p>';
+  h+='<div class="btns"><button class="btn pri" data-act="do-import"'+(fresh?'':' disabled')+'>'+fresh+'件を取り込む</button></div>';
+  box.innerHTML=h;
+}
+function onFile(file){
+  var rd=new FileReader();
+  rd.onload=function(){
+    var buf=rd.result,text;
+    try{text=new TextDecoder('utf-8',{fatal:true}).decode(buf);}
+    catch(e){try{text=new TextDecoder('shift_jis').decode(buf);}catch(e2){toast('文字コードを判定できませんでした');return;}}
+    var rows=parseCSV(text);
+    if(!rows.length){toast('CSVに行がありません');return;}
+    var hi=rows.findIndex(function(r){return r.some(function(c){return /日付|年月日|取引日/.test(norm(c));});});
+    if(hi<0)hi=0;
+    var headers=rows[hi].map(function(h,i){return norm(h).trim()||('列'+(i+1));});
+    if(/取扱日付/.test(headers.join(' '))&&/お預り金額/.test(headers.join(' '))){impAcct='七十七銀行';var sel=$('#imp-acct');if(sel)sel.value=impAcct;}
+    imp={headers:headers,data:rows.slice(hi+1),map:{
+      date:findCol(headers,/日付|年月日|取引日|日$/),
+      desc:findCol(headers,/摘要|内容|お取引|備考|名称/),
+      out:findCol(headers,/出金|支払|引出/),
+      inn:findCol(headers,/入金|預入|預け入れ|お預り|お預け/)
+    }};
+    renderMap();
+  };
+  rd.readAsArrayBuffer(file);
+}
+function doImport(){
+  var b=buildImport(),exist={};
+  store.tx.forEach(function(t){if(t.key)exist[t.key]=1;});
+  var add=b.out.filter(function(t){return !exist[t.key];});
+  add.forEach(function(t){t.id=uid();store.tx.push(t);});
+  store.seeded=true;save();
+  if(add.length){add.sort(function(a,c){return c.date.localeCompare(a.date);});ym=add[0].date.slice(0,7);}
+  imp=null;view='list';render();
+  toast(add.length+'件を取り込みました'+(b.out.length-add.length?'(取込済み '+(b.out.length-add.length)+'件は除外)':''));
+}
+
+/* ---------- メール本文の読み取り ---------- */
+function parseMailText(raw){
+  var text=norm(raw),res=[],m,cnt={};
+  if(/【d払い】支払い完了/.test(text)){
+    var dn=text.match(/【決済番号】\s*([\d\s\-]+?)\s*【/),dd=text.match(/【ご利用日】\s*(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2})/),
+        ds=text.match(/【決済内容】\s*([^\r\n]+)/)||text.match(/【加盟店名】\s*([^\r\n]+)/),da=text.match(/【ご利用代金】\s*[¥]?([\d,]+)/);
+    if(dn&&dd&&da){
+      res.push({date:dd[1]+'-'+pad(+dd[2])+'-'+pad(+dd[3]),amount:parseInt(da[1].replace(/,/g,''),10),account:'d払い',memo:ds?ds[1].trim():'d払い',key:'mail|d払い|'+dn[1].replace(/[^\d]/g,'')});
+      return res;
+    }
+  }
+  var rp=text.match(/ご利用店舗\s+([\s\S]+?)\s+電話番号[\s\S]*?ご利用日時\s+(\d{4})\/(\d{1,2})\/(\d{1,2})(?:\([^)]*\))?\s*(\d{1,2}):(\d{2})[\s\S]*?伝票番号\s+(\S+)[\s\S]*?決済総額\s+[¥]?([\d,]+)/);
+  if(rp){
+    var cm=text.match(/クレジットカード\s+[¥]?([\d,]+)/);
+    res.push({date:rp[2]+'-'+pad(+rp[3])+'-'+pad(+rp[4]),amount:parseInt(rp[8].replace(/,/g,''),10),account:'楽天ペイ',memo:rp[1].replace(/\s+/g,' ').trim(),
+      cardPortion:cm?parseInt(cm[1].replace(/,/g,''),10):0,key:'mail|楽天ペイ|'+rp[7]});
+    return res;
+  }
+  if(/支払月[:：]/.test(text)){
+    var ck=/(\d{4})\/(\d{1,2})\/(\d{1,2})\s+([^\t\r\n]+?)\s+([\d,]+)\s*円\s+支払方法[:：]\s*([^|\r\n]+?)\s*\|\s*支払月[:：]\s*(\d{4})\/(\d{1,2})/g;
+    while((m=ck.exec(text))){
+      var cd=m[1]+'-'+pad(+m[2])+'-'+pad(+m[3]),ca=parseInt(m[5].replace(/,/g,''),10),cb='mail|楽天カード確定|'+cd+'|'+ca+'|'+m[4].trim();
+      cnt[cb]=(cnt[cb]||0)+1;
+      res.push({date:cd,amount:ca,account:'楽天カード',memo:m[4].trim(),confirmed:true,payMonth:m[7]+'-'+pad(+m[8]),key:cb+'|'+cnt[cb]});
+    }
+    if(res.length)return res;
+  }
+  var rk=/(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(?:本人|家族)\s+([\d,]+)\s*円/g;
+  while((m=rk.exec(text))){
+    var date=m[1]+'-'+pad(+m[2])+'-'+pad(+m[3]),amt=parseInt(m[4].replace(/,/g,''),10),b='mail|楽天カード|'+date+'|'+amt;
+    cnt[b]=(cnt[b]||0)+1;
+    res.push({date:date,amount:amt,account:'楽天カード',memo:'楽天カード速報(店名は確定版で判明)',provisional:true,key:b+'|'+cnt[b]});
+  }
+  if(res.length)return res;
+  var pp=text.match(/利用速報\s+([^\r\n]+?)\s+(\d{4})年(\d{1,2})月(\d{1,2})日\s+(\d{1,2}):(\d{2})\s+([\d,]+)円/);
+  if(pp){
+    var d2=pp[2]+'-'+pad(+pp[3])+'-'+pad(+pp[4]),a2=parseInt(pp[7].replace(/,/g,''),10);
+    res.push({date:d2,amount:a2,account:'PayPayカード',memo:pp[1].trim(),key:['mail','PayPayカード',d2,pp[5]+':'+pp[6],a2,pp[1].trim()].join('|')});
+  }
+  return res;
+}
+function dayNum(d){var p=d.split('-');return Math.round(Date.UTC(+p[0],+p[1]-1,+p[2])/86400000);}
+function nearest(list,date){var best=null,bd=99;list.forEach(function(x){var d=Math.abs(dayNum(x.date)-dayNum(date));if(d<=3&&d<bd){best=x;bd=d;}});return best;}
+function applyMail(found){
+  var exist={},skip=store.skip||(store.skip={}),add=[],merged=0,dup=0;
+  store.tx.forEach(function(t){if(t.key)exist[t.key]=1;});
+  found.forEach(function(t){
+    if(exist[t.key]||skip[t.key]){dup++;return;}
+    if(t.provisional){
+      var pay=nearest(store.tx.filter(function(x){return x.account==='楽天ペイ'&&x.cardPortion===t.amount&&!x.matched;}),t.date);
+      if(pay){pay.matched=true;skip[t.key]=1;merged++;return;}
+      var cf=nearest(store.tx.filter(function(x){return x.account==='楽天カード'&&x.confirmed&&!x.flashSeen&&x.amount===t.amount;}),t.date);
+      if(cf){cf.flashSeen=true;skip[t.key]=1;merged++;return;}
+    }
+    if(t.confirmed){
+      var pv=nearest(store.tx.filter(function(x){return x.provisional&&x.account==='楽天カード'&&x.amount===t.amount;}),t.date);
+      if(pv){store.tx=store.tx.filter(function(x){return x!==pv;});skip[pv.key]=1;t.flashSeen=true;merged++;}
+      else{
+        var pay2=nearest(store.tx.filter(function(x){return x.account==='楽天ペイ'&&x.cardPortion===t.amount&&!x.fixed;}),t.date);
+        if(pay2){pay2.fixed=true;pay2.payMonth=t.payMonth;skip[t.key]=1;merged++;return;}
+      }
+    }
+    if(t.cardPortion>0){
+      var pv2=nearest(store.tx.filter(function(x){return x.provisional&&x.account==='楽天カード'&&x.amount===t.cardPortion;}),t.date);
+      if(pv2){store.tx=store.tx.filter(function(x){return x!==pv2;});skip[pv2.key]=1;t.matched=true;merged++;}
+    }
+    t.id=uid();t.type='expense';t.category=t.provisional?'未分類':guessCat(t.memo,'expense');
+    store.tx.push(t);add.push(t);
+  });
+  return {add:add,merged:merged,dup:dup};
+}
+function parseMail(){
+  var raw=$('#mail-text').value;
+  if(!raw.trim()){toast('メール本文を貼り付けてください');return;}
+  var found=parseMailText(raw);
+  if(found.length){
+    var r=applyMail(found);
+    store.seeded=true;save();
+    if(r.add.length)ym=r.add[0].date.slice(0,7);
+    view='list';render();
+    toast(r.add.length+'件を追加しました'+(r.merged?'(速報や楽天ペイと重複する分 '+r.merged+'件は1件にまとめました)':'')+(r.dup?'(取込済み '+r.dup+'件は除外)':''));
+    return;
+  }
+  var text=norm(raw);
+  var am=text.match(/[¥￥]\s*([\d,]+)/)||text.match(/([\d,]+)\s*円/);
+  var dm=text.match(/(\d{4})[\/\-年.](\d{1,2})[\/\-月.](\d{1,2})/);
+  var sm=text.match(/(?:ご利用先|利用先|加盟店名|店名|ご利用店舗)[:：\s]*([^\r\n]+)/);
+  var date=dm?(dm[1]+'-'+pad(+dm[2])+'-'+pad(+dm[3])):isoOf(new Date());
+  var amount=am?parseInt(am[1].replace(/,/g,''),10):'';
+  var memo=sm?sm[1].trim():'';
+  ym=date.slice(0,7);
+  openSheet(null,{type:'expense',amount:amount,date:date,account:$('#mail-acct').value,category:guessCat(memo,'expense'),memo:memo});
+  $('#f-err').textContent='このメールの形式は未対応のため、読み取れた範囲を入れています。内容を確認してください。';
+}
+
+/* ---------- バックアップ ---------- */
+function backupJSON(){return JSON.stringify({app:'kakeibo',v:1,tx:store.tx.filter(function(t){return !t.sample;}),skip:store.skip||{}});}
+function restoreFrom(text){
+  var o;try{o=JSON.parse(text);}catch(e){toast('読み取れない形式です');return;}
+  if(!o||!Array.isArray(o.tx)){toast('バックアップの形式が違います');return;}
+  var ids={},keys={};
+  store.tx.forEach(function(t){ids[t.id]=1;if(t.key)keys[t.key]=1;});
+  var n=0;
+  o.tx.forEach(function(t){
+    if(!t||!t.date||!(t.amount>0)||!TYPE_LABEL[t.type])return;
+    if(ids[t.id]||(t.key&&keys[t.key]))return;
+    if(!t.id)t.id=uid();store.tx.push(t);n++;
+  });
+  if(o.skip){store.skip=Object.assign(store.skip||{},o.skip);}
+  store.seeded=true;save();render();toast(n+'件を復元しました');
+}
+
+/* ---------- イベント ---------- */
+document.addEventListener('click',function(e){
+  var seg=e.target.closest('#f-seg button');
+  if(seg){setType(seg.dataset.type);return;}
+  var tab=e.target.closest('.tab');
+  if(tab){view=tab.dataset.view;confirmAll=false;render();window.scrollTo(0,0);return;}
+  var el=e.target.closest('[data-act]');if(!el)return;
+  var a=el.dataset.act;
+  if(a==='prev'){ym=shiftMonth(ym,-1);render();}
+  else if(a==='next'){ym=shiftMonth(ym,1);render();}
+  else if(a==='add')openSheet(null);
+  else if(a==='edit')openSheet(+el.dataset.id);
+  else if(a==='save')saveSheet();
+  else if(a==='cancel')closeSheet();
+  else if(a==='del')deleteSheet();
+  else if(a==='filter'){filterAcct=el.dataset.v;render();}
+  else if(a==='clear-sample'){store.tx=store.tx.filter(function(t){return !t.sample;});save();render();toast('サンプルを消しました');}
+  else if(a==='do-import')doImport();
+  else if(a==='parse-mail')parseMail();
+  else if(a==='gmail-sync'&&window.KAKEIBO_GMAIL)window.KAKEIBO_GMAIL.sync();
+  else if(a==='bk-file'){
+    try{var u=URL.createObjectURL(new Blob([backupJSON()],{type:'application/json'}));var l=document.createElement('a');l.href=u;l.download='kakeibo-backup-'+isoOf(new Date())+'.json';document.body.appendChild(l);l.click();l.remove();toast('保存を試みました。動かない場合は「コピー」を使ってください');}
+    catch(err){toast('この環境ではファイル保存できません。「コピー」を使ってください');}
+  }
+  else if(a==='bk-copy'){
+    var ta=$('#bk-text');ta.value=backupJSON();ta.hidden=false;ta.select();
+    var done=function(){toast('コピーしました。メモアプリなどに貼り付けて保管してください');};
+    if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(ta.value).then(done,function(){toast('下の欄を長押ししてコピーしてください');});
+    else toast('下の欄を長押ししてコピーしてください');
+  }
+  else if(a==='restore')restoreFrom($('#rs-text').value);
+  else if(a==='wipe'){confirmAll=true;render();}
+  else if(a==='wipe-no'){confirmAll=false;render();}
+  else if(a==='wipe-yes'){store.tx=[];confirmAll=false;save();render();toast('すべて削除しました');}
+});
+document.addEventListener('change',function(e){
+  var t=e.target;
+  if(t.id==='imp-file'&&t.files[0])onFile(t.files[0]);
+  else if(t.id==='imp-acct'){impAcct=t.value;if(imp)renderMap();}
+  else if(t.id==='rs-file'&&t.files[0]){var r=new FileReader();r.onload=function(){restoreFrom(String(r.result));};r.readAsText(t.files[0]);}
+  else if(t.dataset&&t.dataset.map){imp.map[t.dataset.map]=+t.value;renderMap();}
+});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!$('#sheetbg').hidden)closeSheet();});
+$('#sheetbg').addEventListener('click',function(e){if(e.target===this)closeSheet();});
+
+window.KAKEIBO_API={
+  parse:parseMailText,
+  apply:function(found,opt){
+    var r=applyMail(found);
+    store.seeded=true;save();
+    if(r.add.length)ym=r.add[0].date.slice(0,7);
+    if(!(opt&&opt.stay))view='list';
+    render();
+    toast(r.add.length+'件を追加しました'+(r.merged?'(速報や楽天ペイと重複する分 '+r.merged+'件は1件にまとめました)':'')+(r.dup?'(取込済み '+r.dup+'件は除外)':''));
+    return r;
+  }
+};
+if(!load()||!store.seeded){store.tx=store.tx.length?store.tx:sampleData();store.seeded=true;save();}
+render();
+})();
+</script>
+<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").catch(function(){});}</script>
+</body></html>
